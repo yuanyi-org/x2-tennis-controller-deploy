@@ -164,3 +164,15 @@ container with network and fails under `--network none`.
   `RL_BLEND`, `RL_ACTIVE`, `LATCHED_DAMPING`.
 - The controller does not migrate the AimDK system state. It only reads
   `GetSystemState` as evidence.
+
+## Arbiter service adapter
+
+This repository also builds the `x2_tennis_controller_deploy` Arbiter managed-Service
+package (candidate-only entry; it never publishes HAL commands itself). See
+[docs/arbiter-adapter.html](docs/arbiter-adapter.html) for the adapter notes — the
+build copies that file into each package as `README.html`:
+
+```
+./build_arbiter_service.sh --target sim      --output dist/arbiter/sim/<arch>/x2_tennis_controller_deploy-arbiter-sim-<arch>.tar.gz
+./build_arbiter_service.sh --target aarch64 --output dist/arbiter/aarch64/x2_tennis_controller_deploy-arbiter-aarch64.tar.gz
+```
