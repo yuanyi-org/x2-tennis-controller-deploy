@@ -1,0 +1,44 @@
+# ONNX Runtime pins for the Arbiter service package (read by build_arbiter_service.sh).
+# Format: key=value, '#' starts a comment. Every value below is a lowercase hex sha256
+# or a URL; no other syntax is accepted by the parser.
+#
+# Pin policy (AGENTS.md / spec: fixed release assets, never "latest"):
+#   * x86_64 (sim lane): the upstream release archive pinned by the adapter task.
+#   * aarch64 (robot lane): the pin already frozen in cross-aarch64/versions.env
+#     (ONNXRUNTIME_URL / ONNXRUNTIME_SHA256). build_arbiter_service.sh cross-checks
+#     aarch64_archive_sha256 against that file at every build.
+#
+# PROVENANCE AND VERIFICATION LEVELS (recorded 2026-12-06, do not edit silently):
+#   * aarch64_archive_sha256 is copied verbatim from cross-aarch64/versions.env
+#     (repo-frozen pin; the archive itself was not re-downloaded on this workstation).
+#   * x64_archive_sha256 is EMPTY because the pinned URL is not reachable from the
+#     current build network (github.microsoft.com/onnxruntime returns HTTP 404 through
+#     both the HTTP and the SOCKS egress proxies). When a machine with working GitHub
+#     access fetches the archive once, compute `sha256sum onnxruntime-linux-x64-1.23.2.tgz`
+#     and paste it here; build_arbiter_service.sh then upgrades to archive-level
+#     verification automatically. Until then it verifies the extracted member bytes
+#     (x64_lib_sha256 / x64_providers_sha256) before using any copy, and prints a
+#     warning that the archive-level checksum is unconfirmed.
+#   * x64_lib_sha256 / x64_providers_sha256 were computed from the Arbiter checkout's
+#     verified extracted archive /home/percy/works/robot/x2-arbiter/thirdparty/
+#     onnxruntime-linux-x64-1.23.2 (VERSION_NUMBER 1.23.2, full official layout:
+#     include/ + lib/{libonnxruntime.so*,libonnxruntime_providers_shared.so,cmake,pkgconfig}).
+#     That tree is the same /workspace/thirdparty copy the no-network test container
+#     mounts, so the offline fallback path and the pinned hashes describe one file set.
+#   * aarch64_lib_sha256 / aarch64_providers_sha256 were computed from
+#     /opt/onnxruntime-linux-aarch64-1.23.2 inside two independently built local images
+#     (x2-arbiter-arm:final-20261202 and x2-arbiter-arm:service-packages-20261205);
+#     both images agree byte-for-byte on both files.
+#
+# The build script never uses an ONNX Runtime library whose sha256 does not match the
+# corresponding pin, regardless of where the copy came from.
+
+x64_url=https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-x64-1.23.2.tgz
+x64_archive_sha256=
+x64_lib_sha256=13ab8084954fa4a47c777880180b90810d6020f021441395712b48a75b74c68b
+x64_providers_sha256=086ec1d5388f64153d9c63470d126693db9a182c8ce236d3a1119068471b8a0d
+
+aarch64_url=https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-aarch64-1.23.2.tgz
+aarch64_archive_sha256=7c63c73560ed76b1fac6cff8204ffe34fe180e70d6582b5332ec094810241e5c
+aarch64_lib_sha256=648ffa64fbe027ae27139109410900cf776a030dec2dbbac51053318cc44c286
+aarch64_providers_sha256=3b6be288fbfb7dff8770d08a23defdde18e8f7e0f5a2b344a0e5e238c999ea88

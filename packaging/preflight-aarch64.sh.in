@@ -1,0 +1,33 @@
+#!/bin/sh
+# preflight.sh — Arbiter pre-start check for the x2_tennis_controller_deploy
+# AARCH64 (robot) package. Generated from packaging/preflight-aarch64.sh.in by
+# build_arbiter_service.sh.
+#
+# Fixed call contract (protocol.html#preflight): ./preflight.sh --target <target>
+# run by the Arbiter with the package root as working directory, stdin /dev/null.
+# Idempotent; installs nothing; starts nothing. Target and CPU architecture are
+# verified BEFORE any other action, so a mismatched call has no side effects.
+set -eu
+
+PKG_TARGET=aarch64
+PKG_ARCH=aarch64
+
+# STEP 1: package target and CPU architecture gate (no side effects before this).
+if [ "$#" -ne 2 ] || [ "${1-}" != "--target" ] || [ "${2-}" != "$PKG_TARGET" ]; then
+  echo "preflight: this package was built for --target $PKG_TARGET; refusing call:" "$@" >&2
+  exit 1
+fi
+machine="$(uname -m)"
+if [ "$machine" != "$PKG_ARCH" ]; then
+  echo "preflight: package CPU arch '$PKG_ARCH' (target $PKG_TARGET) does not match this machine '$machine'; refusing before any system change" >&2
+  exit 1
+fi
+
+# STEP 2: the only system-level prerequisite of this package is a ROS 2 Humble
+# install at the fixed system prefix. It is not auto-installable here.
+if [ ! -f /opt/ros/humble/setup.bash ]; then
+  echo "preflight: missing system prerequisite /opt/ros/humble/setup.bash (ROS 2 Humble); install ROS 2 Humble at /opt/ros/humble before starting this Service" >&2
+  exit 1
+fi
+
+exit 0

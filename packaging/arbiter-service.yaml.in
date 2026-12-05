@@ -1,0 +1,13 @@
+schema_version: 1
+name: x2_tennis_controller_deploy
+display_name: "@DISPLAY_NAME@"
+entry: bin/run-arbiter-service.sh
+arguments: ["{target}", "{session}", "{control_topic}"]
+control_topic: /x2_tennis_controller_deploy/control_cmd
+entry_policies: [Stand]
+default_entry_policy: Stand
+handover:
+  mode: Tracking
+  motion: relaxed_stand.npz
+  minimum_dof: 31
+  head_control: "on"
