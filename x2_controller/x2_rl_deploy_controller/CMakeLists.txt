@@ -186,6 +186,50 @@ add_executable(x2_record_run src/record_controller_run.cc)
 ament_target_dependencies(x2_record_run rclcpp aimdk_msgs sensor_msgs)
 install(TARGETS x2_record_run DESTINATION lib/${PROJECT_NAME})
 
+# Arbiter candidate-only entry (see docs/arbiter-adapter.html): the SAME business core as
+# the native controller (every source group below) plus the integration seam files under
+# src/arbiter/, publishing the composed command as an Arbiter ControlCommand candidate
+# instead of HAL joint commands. The ControlCommand message package
+# (x2_module_interfaces) belongs to the Arbiter repository, so this target is built only
+# in a workspace that also carries that package -- build_arbiter_service.sh assembles one.
+# Every native build of this repository alone (scripts/build_local.sh, cross-aarch64,
+# build_controller.sh) is unchanged: without the message package this block is skipped.
+find_package(x2_module_interfaces QUIET)
+if(x2_module_interfaces_FOUND)
+  add_executable(x2_tennis_arbiter_service
+    ${X2_POLICY_STACK_SOURCES}
+    ${X2_ORT_SOURCES}
+    ${X2_HOST_RUNTIME_SOURCES}
+    ${X2_POLICY_FAMILY_SOURCES}
+    src/receive_debug.cc src/ort_policy_engine.cc
+    src/inference_trace.cc
+    src/safety_supervisor.cc src/receive_diagnostics.cc
+    src/joint_command_pipeline.cc src/evidence_log.cc
+    src/x2_body_kinematics.cc
+    src/ball_observation_provider.cc src/ball_sample_store.cc src/joint_history.cc
+    src/mocap_ball_provider.cc src/mocap_frame_check.cc src/ball_source_factory.cc
+    src/command_composition.cc src/canonical_command_trace.cc
+    src/source_runners.cc src/twist_command_source.cc
+    src/joint_pose_window.cc src/joint_pose_sampler.cc src/joint_pose_reference.cc
+    src/joint_pose_adapter.cc src/joint_pose_runner.cc
+    src/sim_harness_release_listener.cc src/policy_manager.cc src/policy_manager_handover.cc
+    src/arbiter/arbiter_entry.cc
+    src/arbiter/arbiter_runtime_bridge.cc
+    src/arbiter/arbiter_runtime_seams.cc
+    src/arbiter/adapter/stdio_lifecycle.cpp)
+  target_compile_features(x2_tennis_arbiter_service PRIVATE cxx_std_17)
+  target_include_directories(x2_tennis_arbiter_service PRIVATE include src/arbiter)
+  target_link_libraries(x2_tennis_arbiter_service
+    onnxruntime::onnxruntime yaml-cpp Eigen3::Eigen)
+  ament_target_dependencies(x2_tennis_arbiter_service
+    rclcpp aimdk_msgs sensor_msgs nav_msgs geometry_msgs std_msgs yaml-cpp
+    x2_module_interfaces)
+  install(TARGETS x2_tennis_arbiter_service DESTINATION lib/${PROJECT_NAME})
+else()
+  message(STATUS "x2_module_interfaces not found: the Arbiter candidate-only entry "
+                 "(x2_tennis_arbiter_service) is not built; native targets are unaffected.")
+endif()
+
 # Ship the controller YAML configs with the package. The bundled ONNX models stay
 # out of the install tree (they are packaged per release by cross-aarch64/package.sh).
 # config/hardware/ holds the released configs: x2_standing.yaml for the robot,
