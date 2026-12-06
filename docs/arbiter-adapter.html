@@ -190,8 +190,13 @@ ready-to-takeover(generation=1, entry_policy=Stand 回显)→activate→business
 console 按键不改业务状态；release→deactivate 后候选停止；shutdown→ready-to-exit、
 退出码 0、console.sock 清除。无反馈环境（干净环境探针语义）：只回 working 并等待，
 shutdown 取消后干净退出。</li>
-<li>完整 sim2sim 与包构建：见 <code>test_arbiter_service.sh</code> 的报告
-（八个检查 ID 与证据文件）；GATE-RESULTS</li>
+<li>完整 sim2sim 与包构建：<code>./test_arbiter_service.sh --target sim --report FILE</code>
+在无网络容器（/source 只读、/workspace 为 Arbiter 检出、/output 为报告目录）中串行执行
+八个检查（native_regression、stdio_candidate、handover、business、return、preempt、
+single_hal、dependency_cleanup），每个检查在报告目录留下独立非空证据文件；报告 JSON
+为该运行的权威记录。本说明定稿时已独立复核的项：包构建（含结构/泄漏/ELF/运行库闭包
+检查）、干净环境探针（重定位包 + env -i 启动/关闭）、独立 stdio/候选探针（上述全部断言，
+退出码 0）、原生回归三件套；sim2sim 全链由该脚本与流水线串行门禁给出。</li>
 </ul>
 
 <h2>未验证范围</h2>
