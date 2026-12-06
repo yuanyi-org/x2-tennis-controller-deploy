@@ -350,6 +350,25 @@ def run(args, evidence, logs, report, record, state):
     env['ROS_DOMAIN_ID'] = str(secrets.randbelow(130) + 100)
     env['ROS_LOCALHOST_ONLY'] = '1'
     env.pop('CYCLONEDDS_URI', None)
+    # The test script sources the workspace built under --workdir for its earlier
+    # phases; that workspace carries THIS repository's older vendored aimdk_msgs
+    # (no MigrateSystemState service). If those paths leak into the arbiter's
+    # loader search, the arbiter dies on a typesupport symbol lookup before it
+    # can start. Strip every --workdir entry from the library/prefix variables
+    # so the arbiter and simulator resolve ROS libraries from the sourced
+    # /workspace + /opt/ros/humble prefixes only.
+    workdir_prefix = str(args.workdir.resolve())
+    for var in ('LD_LIBRARY_PATH', 'AMENT_PREFIX_PATH', 'PYTHONPATH',
+                'CMAKE_PREFIX_PATH', 'COLCON_PREFIX_PATH', 'ROS_PACKAGE_PATH'):
+        value = env.get(var)
+        if not value:
+            continue
+        kept = [entry for entry in value.split(':')
+                if entry and not os.path.abspath(entry).startswith(workdir_prefix)]
+        if kept:
+            env[var] = ':'.join(kept)
+        else:
+            env.pop(var)
     env['LD_LIBRARY_PATH'] = ':'.join((
         str(root / 'thirdparty/mujoco-3.3.7/lib'),
         str(root / 'thirdparty/onnxruntime-linux-x64-1.23.2/lib'),
