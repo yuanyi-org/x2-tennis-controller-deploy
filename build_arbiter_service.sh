@@ -777,7 +777,7 @@ if [ "$TARGET" = "aarch64" ]; then
     fi
     if arm64_smoke "$ROS_BASE_IMAGE"; then
       note "no $CROSS_IMAGE; falling back to $ROS_BASE_IMAGE under QEMU (offline; build deps verified present)"
-      run_inner_in_container --platform linux/arm64 "$ROS_BASE_IMAGE"
+      run_inner_in_container "$ROS_BASE_IMAGE" --platform linux/arm64
       post_host_checks
       exit 0
     fi
