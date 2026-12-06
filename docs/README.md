@@ -10,6 +10,7 @@ wins and this index is wrong.
 | You want | Read |
 |---|---|
 | to continue the controller work: what remains and how to run a simulation | [`HANDOVER-2026-12-04.md`](HANDOVER-2026-12-04.md) |
+| how to build the deployment package and its build image | [`build/README.md`](build/README.md) |
 | the fixed meaning of a controller tick | [`glossary.md`](glossary.md) |
 | to run the simulator and the controller | [`../README.md`](../README.md) (quick start, workflow, bundle families) |
 | the D5 lane end to end (removed; history) | [`plan/PLAN-diffusion-d5-controller.md`](plan/PLAN-diffusion-d5-controller.md) |

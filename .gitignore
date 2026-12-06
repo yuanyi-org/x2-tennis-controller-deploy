@@ -1,5 +1,7 @@
 # colcon build/install artifacts
 build/
+# except the documentation for the deployment build image
+!docs/build/
 install/
 log/
 logs/

@@ -57,19 +57,10 @@ tracking_policy:
     start_frame: 0
     frames_per_tick: 1
 
-# SDK baseline motion policy ('a' then '5'). It remains simulation-only: the ONNX has no
-# embedded metadata, so this block reads the user-supplied vendor v1.1 motion_control.yaml
-# as the exact 29-joint / 151-observation contract. Do not copy it into a robot release config.
-vendor_tracking_policy:
-  adapter: vendor_tracking
-  path: "/work/x2_references/aimdk-extra-x2_rl_deploy-v1.1/aimdk-extra/x2_rl_deploy/x2_rl_deploy_controller/config/rl_model/kuailechongbai.onnx"
-  vendor_config: "/work/x2_references/aimdk-extra-x2_rl_deploy-v1.1/aimdk-extra/x2_rl_deploy/x2_rl_deploy_controller/config/motion_control.yaml"
-  expect_input: obs
-  expect_output: actions
-  gain_multiplier: 1.0
-  motion:
-    start_frame: 1
-    frames_per_tick: 1
+# The SDK baseline motion lane ('a' then '5') is not configured here: its ONNX and
+# motion_control.yaml live in the vendor tree, not in this repository. A checkout that has
+# those files can add a vendor_tracking_policy block again; --check-config rejects the
+# config when the paths are missing.
 
 command:
   publish_hz: 500

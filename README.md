@@ -83,7 +83,7 @@ docker run --rm -it \
   'source /opt/ros/humble/setup.bash && bash /work/x2-tennis-controller-deploy/scripts/build_local.sh'
 ```
 
-Add `--test` to `build_local.sh` to build and run the 39 ctests.
+Add `--test` to `build_local.sh` to build and run the 34 ctests.
 
 In an already-sourced ROS shell on the host, the same command is:
 
@@ -91,6 +91,43 @@ In an already-sourced ROS shell on the host, the same command is:
 source /opt/ros/humble/setup.bash
 export ONNXRUNTIME_ROOT=/path/to/onnxruntime
 ./scripts/build_local.sh            # add --test for ctest
+```
+
+### Deployment package
+
+`build_deploy.sh` builds the standalone deployment package: the controller, its
+message typesupport, ONNX Runtime and the configs, ready to unpack and run from
+any directory. It is not an Arbiter Service package, and it keeps the native
+HAL topics.
+
+```bash
+./build_deploy.sh --target sim --output dist/x2-tennis-controller-sim.tar.gz
+```
+
+The script picks the build environment in this order: a native ROS 2 Humble
+installation on the host, the build image, then an error that names the docker
+build command. The image is defined in
+[`docs/build/Dockerfile`](docs/build/Dockerfile):
+
+```bash
+docker build -t x2-deploy-build:humble docs/build
+```
+
+`--target aarch64` reports that the target is not supported and writes nothing.
+Use `build_controller.sh robot` with `cross-aarch64/` for the robot lane.
+
+The package holds `install/`, `third_party/onnxruntime/`, `config/hardware/`,
+`config/rl_model/`, `bin/run.sh`, `MANIFEST.txt` and `SHA256SUMS`. Before it
+writes the archive, the script checks the runtime closure, rejects build paths
+inside the packaged files, and runs `--check-config` on the simulation configs
+from the staged tree.
+
+ROS 2 Humble is a system package on the target machine; the package does not
+ship it:
+
+```
+ros-humble-rclcpp ros-humble-rosgraph-msgs ros-humble-sensor-msgs
+ros-humble-nav-msgs ros-humble-geometry-msgs ros-humble-std-msgs libyaml-cpp0.7
 ```
 
 The workspace is `.build-ws/` by default and is git-ignored. Override with
@@ -130,7 +167,7 @@ removal.
 | Test | Cause |
 |---|---|
 | `runtime_wiring_tests` | Source/test drift: the standing engage path calls `RequestManagerOwnership(policy_family_owner::kStandingPolicy, ...)`, the test expects `identity.manager_runner_id`. |
-| `loader_contract_tests` | `config/hardware/x2_sim_harness.yaml` names `x2_velocity_recovery-n25.onnx` (artifact, not committed) and an absolute vendor ONNX path. |
+| `loader_contract_tests` | Needs the committed policy models in `config/rl_model/`; it loads `x2_sim_harness.yaml` and resolves the standing and tracking specs it names. |
 | `flake8`, `pep257` | Pre-existing style failures in files this repository does not change. |
 | `lint_cmake` | Two indentation errors in `CMakeLists.txt` (lines 174 and 175) that predate the policy-lane removal. |
 | `uncrustify` | The image's `ament_uncrustify` configuration sets `sp_cpp_lambda_paren`, which the installed `uncrustify` no longer accepts, so the tool exits non-zero on every file. |
