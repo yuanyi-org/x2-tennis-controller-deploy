@@ -607,7 +607,8 @@ def run(args, evidence, logs, report, record, state):
             # deletable.
             before = ps_snapshot(evidence / 'dependency_cleanup-ps-before.log', patterns)
             sock_present_at_entry = console_sock.exists()
-            code, result = http(port, '/service', {'name': name, 'action': 'shutdown'})
+            code, result = http(port, '/service', 'POST',
+                                {'name': name, 'action': 'shutdown'})
             assert code in (202, 409), ('shutdown after preemption', code, result)
             wait_status(port, node, lambda s: s['handoff_phase'] == 'stopped' and
                         s['service_pid'] < 0 and not s['service_busy'], 'shutdown',
