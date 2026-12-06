@@ -191,7 +191,7 @@ console 按键不改业务状态；release→deactivate 后候选停止；shutdo
 退出码 0、console.sock 清除。无反馈环境（干净环境探针语义）：只回 working 并等待，
 shutdown 取消后干净退出。</li>
 <li>完整 sim2sim 与包构建：<code>./test_arbiter_service.sh --target sim --report FILE</code>
-在无网络容器（/source 只读、/workspace 为 Arbiter 检出、/output 为报告目录）中串行执行
+在无网络容器（源仓只读挂载、Arbiter 检出只读挂载、可写报告目录）中串行执行
 八个检查（native_regression、stdio_candidate、handover、business、return、preempt、
 single_hal、dependency_cleanup），每个检查在报告目录留下独立非空证据文件；报告 JSON
 为该运行的权威记录。本说明定稿时已独立复核的项：包构建（含结构/泄漏/ELF/运行库闭包
