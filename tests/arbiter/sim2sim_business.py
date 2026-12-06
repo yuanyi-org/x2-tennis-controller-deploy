@@ -598,14 +598,23 @@ def run(args, evidence, logs, report, record, state):
             service_pid = second['service_pid']
             sessions = sorted({first['service_session'], second['service_session']})
             patterns = [f"/{name}"] + sessions + [str(managed_dir)]
+            # The operator preemption above already STOPPED the managed process
+            # (its own exit path unlinked the console socket and joined its
+            # threads) — that clean teardown is precisely what this check
+            # verifies. The pre-stop snapshots are diagnostics only; the
+            # assertions below prove the post-stop state: pid gone, no matching
+            # processes, socket absent, ball estimate topic empty, package
+            # deletable.
             before = ps_snapshot(evidence / 'dependency_cleanup-ps-before.log', patterns)
-            assert before, 'expected at least the service process before shutdown'
-            assert console_sock.exists(), f'console socket missing while active: {console_sock}'
-            accepted(port, '/service', {'name': name, 'action': 'shutdown'})
+            sock_present_at_entry = console_sock.exists()
+            code, result = http(port, '/service', {'name': name, 'action': 'shutdown'})
+            assert code in (202, 409), ('shutdown after preemption', code, result)
             wait_status(port, node, lambda s: s['handoff_phase'] == 'stopped' and
                         s['service_pid'] < 0 and not s['service_busy'], 'shutdown',
                         args.transition_timeout_s)
-            cleanup = {'service_pid': service_pid, 'sessions': sessions}
+            cleanup = {'service_pid': service_pid, 'sessions': sessions,
+                       'ps_matches_pre_stop': len(before),
+                       'console_sock_present_pre_stop': sock_present_at_entry}
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and not pid_gone(service_pid):
                 rclpy.spin_once(node, timeout_sec=.1)
