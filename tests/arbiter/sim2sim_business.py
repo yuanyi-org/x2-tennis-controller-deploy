@@ -640,6 +640,12 @@ def run(args, evidence, logs, report, record, state):
             service_pid = second['service_pid']
             sessions = sorted({first['service_session'], second['service_session']})
             patterns = [f"/{name}"] + sessions + [str(managed_dir)]
+            # The probe's own command line names --workdir <managed dir parent>,
+            # so a raw pattern scan always matches THIS process; drop own rows.
+            def ps_snapshot_others(path):
+                rows = ps_snapshot(path, patterns)
+                mine = f"{os.getpid():>7}"
+                return [row for row in rows if not row.startswith(mine)]
             # The operator preemption above already STOPPED the managed process
             # (its own exit path unlinked the console socket and joined its
             # threads) — that clean teardown is precisely what this check
@@ -647,7 +653,7 @@ def run(args, evidence, logs, report, record, state):
             # assertions below prove the post-stop state: pid gone, no matching
             # processes, socket absent, ball estimate topic empty, package
             # deletable.
-            before = ps_snapshot(evidence / 'dependency_cleanup-ps-before.log', patterns)
+            before = ps_snapshot_others(evidence / 'dependency_cleanup-ps-before.log')
             sock_present_at_entry = console_sock.exists()
             code, result = http(port, '/service', 'POST',
                                 {'name': name, 'action': 'shutdown'})
@@ -676,7 +682,7 @@ def run(args, evidence, logs, report, record, state):
             assert code == 200 and result.get('deleted'), ('delete stopped', code, result)
             cleanup['delete_code'] = code
             cleanup['services_after_delete'] = http(port, '/services')[1]['services']
-            after = ps_snapshot(evidence / 'dependency_cleanup-ps-after.log', patterns)
+            after = ps_snapshot_others(evidence / 'dependency_cleanup-ps-after.log')
             cleanup['ps_matches_after'] = len(after)
             cleanup['console_sock_removed_after_delete'] = not console_sock.exists()
             assert_single_hal(node, True, 'after_delete', hal_record)
