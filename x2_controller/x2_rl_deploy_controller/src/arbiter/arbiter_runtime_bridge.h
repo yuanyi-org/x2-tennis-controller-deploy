@@ -14,6 +14,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -21,6 +22,7 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include "adapter/candidate_publisher.hpp"
+#include "candidate_gate.h"
 #include "x2_rl_deploy_controller/arbiter_bridge.h"
 
 class HardwareRuntime;
@@ -57,9 +59,21 @@ class ArbiterRuntimeBridge final : public RuntimeBridge {
 
   /// Protocol-thread controls (the managed entry's protocol thread is the only writer):
   /// bind a new generation and start emitting candidates; stop emitting (deactivate,
-  /// shutdown, EOF, failure). The 500 Hz control thread only reads the atomics.
+  /// shutdown, EOF, failure). EndOutput() and PublishComposed() are serialized by one
+  /// mutex, so a gate closure completes only after any in-flight publish has finished —
+  /// no candidate of the closing generation can appear after the caller confirms.
   void BeginGeneration(uint64_t generation);
   void EndOutput();
+
+  /// Async-signal-safe cancellation: the SIGTERM/SIGINT handler stores into this flag;
+  /// the publish path re-checks it under the publish mutex as the last step before the
+  /// DDS write, so candidate publication halts at the first cycle after the signal.
+  std::atomic<bool> *cancel_flag() { return &cancelled_; }
+
+  /// The last candidate ACTUALLY handed to the publisher (its generation and its
+  /// ORIGINAL action stamp as sent on the wire). The entry gates ready-to-takeover,
+  /// takeover-complete and release on THIS, never on an accepted-but-unpublished action.
+  CandidateFreshnessGate published_gate() const;
 
   /// Candidate frames published for the currently bound generation (diagnostics only).
   uint64_t published_frames() const { return published_frames_.load(std::memory_order_relaxed); }
@@ -93,8 +107,14 @@ class ArbiterRuntimeBridge final : public RuntimeBridge {
   rclcpp::TimerBase::SharedPtr ball_timer_;
 
   std::map<std::string, JointLimitRow> limits_;
+  // publish_mutex_ linearizes generation binding, gate closure, cancellation
+  // and the DDS write: the enable check, the stamp read, the publish and the
+  // published-gate record happen as one critical section.
+  mutable std::mutex publish_mutex_;
   std::atomic<uint64_t> generation_{0};
   std::atomic<bool> output_enabled_{false};
+  std::atomic<bool> cancelled_{false};
+  CandidateFreshnessGate published_gate_;
   std::atomic<uint64_t> published_frames_{0};
   std::atomic<uint64_t> console_admitted_{0};
   std::atomic<bool> limit_fault_logged_{false};

@@ -359,6 +359,14 @@ if(BUILD_TESTING)
   x2_add_test(x2_safety_time_tests
     SOURCES tests/safety_time_tests.cc src/safety_supervisor.cc)
 
+  # Managed-entry candidate freshness gate (src/arbiter/candidate_gate.h): the
+  # pure tracker of the last ACTUALLY published candidate that the
+  # ready-to-takeover / takeover-complete / release decisions read. ROS-free
+  # and ORT-free by design.
+  x2_add_test(x2_arbiter_candidate_gate_tests
+    SOURCES tests/arbiter_candidate_gate_tests.cc
+    INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src/arbiter)
+
   # The operator velocity-intent seam: the zero source, the keyboard adapter's ANSI arrow byte
   # protocol and its hold deadlines, and the config validation.  ROS-free and clock-free on
   # purpose - both entry points take a monotonic timestamp, so this suite drives the whole protocol

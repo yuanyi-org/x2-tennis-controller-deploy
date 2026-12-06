@@ -453,11 +453,107 @@ def main():
             probe.wait_notice({"ready-to-release"}, 90, expect_fields={"generation": "1"})
             probe.send("deactivate-source generation=1")
             probe.wait_notice({"source-idle"}, 60, expect_fields={"generation": "1"})
-            probe.send("shutdown")
-            probe.wait_notice({"ready-to-exit"}, 60)
-            probe.process.stdin.close()
+
+            # ---- rapid prepare/deactivate: no post-idle old-generation frame --
+            # Gate closure and the 500 Hz publish must be linearizable: after a
+            # source-idle confirmation for generation G, no candidate of
+            # generation <= G may appear on the wire again. Hammer short
+            # cycles (prepare -> ready -> activate -> release -> deactivate)
+            # so an in-flight publish racing EndOutput would be exposed.
+            summary["phase"] = "rapid_cycles"
+            source_idle_marks = [t for t, token, _ in probe.notices
+                                 if token == "source-idle"]
+            for cycle in range(2, 7):
+                gen = str(cycle)
+                probe.send(f"prepare-takeover entry_policy={entry_policy}")
+                probe.wait_notice({"ready-to-takeover"}, 120,
+                                  expect_fields={"generation": gen,
+                                                 "entry_policy": entry_policy})
+                probe.send(f"activate-source generation={gen}")
+                probe.wait_notice({"source-active"}, 60,
+                                  expect_fields={"generation": gen})
+                probe.send(f"takeover-complete generation={gen}")
+                probe.wait_notice({"business-enabled"}, 60,
+                                  expect_fields={"generation": gen})
+                probe.send("prepare-release")
+                probe.wait_notice({"ready-to-release"}, 90,
+                                  expect_fields={"generation": gen})
+                probe.send(f"deactivate-source generation={gen}")
+                probe.wait_notice({"source-idle"}, 60,
+                                  expect_fields={"generation": gen})
+                source_idle_marks.append(probe.notices[-1][0])
+                # Everything received from here on must be strictly newer in
+                # generation than the one just closed.
+                mark_index = len(frames)
+                time.sleep(0.35)
+                late = [msg for _, msg in frames[mark_index:]
+                        if msg.generation <= cycle]
+                assert not late, \
+                    f"old-generation candidate after source-idle of generation {gen}"
+            summary["rapid_cycles"] = 5
+            # Re-verify the invariant for the frames received DURING the
+            # hammering, against each source-idle confirmation time. The mark
+            # of the Nth source-idle closed generation N: any frame of
+            # generation <= N arriving later is an old-generation leak; frames
+            # of newer generations are the next cycle's legitimate output.
+            for mark_s in source_idle_marks:
+                mark_ns = int(mark_s * 1e9)
+                gen_at_mark = sum(1 for t, token, _ in probe.notices
+                                  if token == "source-idle" and t <= mark_s)
+                # 150 ms reception grace: the service-side linearization is
+                # publish-before-idle-write, but a frame written just before
+                # the idle notice can be DELIVERED after the probe reads the
+                # notice (best-effort transport skew) without being a leak.
+                late = [msg for recv_ns, msg in frames
+                        if recv_ns > mark_ns + 150_000_000
+                        and msg.generation <= gen_at_mark]
+                assert not late, \
+                    f"candidate of generation <= {gen_at_mark} published after " \
+                    f"its source-idle ({len(late)} frames)"
+
+            # ---- SIGTERM: publication halts, cleanup, clean exit ---------------
+            summary["phase"] = "sigterm"
+            probe.send(f"prepare-takeover entry_policy={entry_policy}")
+            probe.wait_notice({"ready-to-takeover"}, 120,
+                              expect_fields={"generation": "7",
+                                             "entry_policy": entry_policy})
+            probe.send("activate-source generation=7")
+            probe.wait_notice({"source-active"}, 60, expect_fields={"generation": "7"})
+            mark_index = len(frames)
+            time.sleep(1.0)
+            baseline = len(frames) - mark_index
+            assert baseline > 50, f"only {baseline} candidates before signal"
+            t_signal = time.monotonic_ns()
+            os.killpg(probe.process.pid, signal.SIGTERM)
+            # Keep collecting: after the in-flight frame completes, ZERO new
+            # candidates may arrive (transport grace 150 ms), and the process
+            # must run its cleanup and exit 0 with the socket removed. Reading
+            # EOF on stdout is EXPECTED here — it closes when the service
+            # exits — so the pump's EOF assertion is suppressed in this phase.
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                try:
+                    probe.pump(0.05)
+                except AssertionError:
+                    pass
+                if probe.process.poll() is not None:
+                    break
+            settle_deadline = time.monotonic() + 2.0
+            while time.monotonic() < settle_deadline:
+                time.sleep(0.05)
             code = probe.process.wait(timeout=30)
-            assert code == 0, f"service exited with code {code}"
+            assert code == 0, f"service exited with code {code} after SIGTERM"
+            after = [(recv_ns, msg) for recv_ns, msg in frames
+                     if recv_ns > t_signal + 150_000_000]
+            summary["sigterm"] = {
+                "frames_before_signal": baseline,
+                "frames_after_signal_grace": len(after),
+                "exit_code": code,
+            }
+            assert not after, \
+                f"{len(after)} candidates after SIGTERM (grace 150 ms)"
+            assert not (args.package_root / "app" / "console.sock").exists(), \
+                "console socket not removed after SIGTERM"
             summary["service_exit_code"] = code
         if probe.violations:
             raise AssertionError(f"non-notice stdout lines: {probe.violations[:5]}")

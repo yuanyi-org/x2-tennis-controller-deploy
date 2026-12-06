@@ -10,8 +10,10 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -40,10 +42,15 @@ using x2_service_adapter::Lifecycle;
 using x2_service_adapter::Phase;
 
 std::atomic<bool> g_stop_requested{false};
+// Set once the bridge exists; the signal handler stores into it directly so
+// candidate publication halts at the next publish attempt (atomic store is
+// async-signal-safe; the bridge outlives every handled signal).
+std::atomic<bool> *g_cancel_flag = nullptr;
 
 void OnSignal(int)
 {
   g_stop_requested.store(true);
+  if (g_cancel_flag != nullptr) g_cancel_flag->store(true, std::memory_order_relaxed);
 }
 
 long long NowUs()
@@ -102,6 +109,11 @@ class ManagedEntry {
   void DriveFailureWatch();
   bool StandingOwnsLoop() const;
   bool FreshActionWithin(long long max_age_us) const;
+  /// True iff the newest candidate ACTUALLY handed to the publisher belongs to
+  /// `generation` and its ORIGINAL action stamp is within `max_age_us` of now:
+  /// the readiness gate for ready-to-takeover / activation confirmation. Never
+  /// satisfied by a fresh accepted-but-unpublished action or a frozen stamp.
+  bool PublishedFreshFor(uint64_t generation, long long max_age_us) const;
   void FailOnce(const std::string &code, const std::string &detail);
   void ConsoleByteLocked(char ch);
   void DoShutdownCleanup();
@@ -135,6 +147,12 @@ bool ManagedEntry::FreshActionWithin(long long max_age_us) const
 {
   const long long accepted = runtime_ != nullptr ? runtime_->LatestAcceptedActionUs() : 0;
   return accepted > 0 && NowUs() - accepted <= max_age_us;
+}
+
+bool ManagedEntry::PublishedFreshFor(uint64_t generation, long long max_age_us) const
+{
+  if (bridge_ == nullptr) return false;
+  return bridge_->published_gate().ReadyFor(generation, NowUs(), max_age_us);
 }
 
 void ManagedEntry::FailOnce(const std::string &code, const std::string &detail)
@@ -199,8 +217,9 @@ void ManagedEntry::HandleEventLocked(const Event &event)
         FailOnce("activation-invalidated", runtime_->SafetyLatchWord());
         return;
       }
-      if (!StandingOwnsLoop() || !FreshActionWithin(100000)) {
-        FailOnce("activation-invalidated", "standing-not-active");
+      if (!StandingOwnsLoop() ||
+          !PublishedFreshFor(lifecycle_.generation(), 100000)) {
+        FailOnce("activation-invalidated", "candidate-not-fresh");
         return;
       }
       lifecycle_.sourceActive();
@@ -210,8 +229,8 @@ void ManagedEntry::HandleEventLocked(const Event &event)
         FailOnce("takeover-invalidated", runtime_->SafetyLatchWord());
         return;
       }
-      if (!FreshActionWithin(100000)) {
-        FailOnce("takeover-invalidated", "action-not-fresh");
+      if (!PublishedFreshFor(lifecycle_.generation(), 100000)) {
+        FailOnce("takeover-invalidated", "candidate-not-fresh");
         return;
       }
       lifecycle_.businessReady();  // the console gate opens with this phase
@@ -221,7 +240,8 @@ void ManagedEntry::HandleEventLocked(const Event &event)
       // before this handler runs). Drop any unexecuted console arming under the same
       // lock, then record the action watermark a fresh post-closure action must beat.
       runtime_->ResetConsolePending();
-      release_close_action_us_ = runtime_->LatestAcceptedActionUs();
+      release_close_action_us_ = std::max(runtime_->LatestAcceptedActionUs(),
+                                         bridge_->published_gate().last_stamp_us());
       release_ = StandingOwnsLoop() ? ReleaseState::kWaitNewAction
                                     : ReleaseState::kSwitchStanding;
       return;
@@ -285,8 +305,7 @@ void ManagedEntry::DrivePrepare()
         prep_ = PrepState::kStandingBlend;  // lost the loop mid-verify: re-engage
         return;
       }
-      if (!FreshActionWithin(80000)) return;
-      if (bridge_->published_frames() == 0) return;
+      if (!PublishedFreshFor(lifecycle_.generation(), 80000)) return;
       lifecycle_.prepared();
       prep_ = PrepState::kPreparedDone;
       return;
@@ -311,16 +330,18 @@ void ManagedEntry::DriveRelease()
       runtime_->ArbiterRequestStandingPolicy();
       return;
     }
-    release_close_action_us_ = runtime_->LatestAcceptedActionUs();
+    release_close_action_us_ = std::max(runtime_->LatestAcceptedActionUs(),
+                                       bridge_->published_gate().last_stamp_us());
     release_ = ReleaseState::kWaitNewAction;
     return;
   }
   // kWaitNewAction: the release is complete when a NEW action was accepted after the gate
   // closed (a republished 50 Hz action never counts) and the robot is near-still by the
   // business's own switch gate. Candidates keep flowing throughout.
-  if (!StandingOwnsLoop() || !FreshActionWithin(80000)) return;
-  const long long accepted = runtime_->LatestAcceptedActionUs();
-  if (accepted <= release_close_action_us_) return;
+  if (!StandingOwnsLoop()) return;
+  if (!PublishedFreshFor(lifecycle_.generation(), 80000)) return;
+  const long long published_stamp = bridge_->published_gate().last_stamp_us();
+  if (published_stamp <= release_close_action_us_) return;
   double angular = 0.0, leg = 0.0;
   if (!runtime_->SwitchGateOk(&angular, &leg)) return;
   release_ = ReleaseState::kNone;
@@ -371,6 +392,7 @@ int ManagedEntry::Run()
   bridge_ = std::make_shared<ArbiterRuntimeBridge>(
       sim_target_, session_, control_topic_, console_path, ball_topic,
       [this](char ch) { ConsoleByteLocked(ch); });
+  g_cancel_flag = bridge_->cancel_flag();
 
   // Shared preparation path (identical validation to --check-config): resolve, hash and
   // load every model before any node or thread exists.

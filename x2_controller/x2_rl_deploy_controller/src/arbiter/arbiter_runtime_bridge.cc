@@ -10,6 +10,8 @@
 #include <unistd.h>
 
 #include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 
 #include <cerrno>
 #include <chrono>
@@ -120,6 +122,7 @@ void ArbiterRuntimeBridge::Stop()
 
 void ArbiterRuntimeBridge::BeginGeneration(uint64_t generation)
 {
+  std::lock_guard<std::mutex> lock(publish_mutex_);
   generation_.store(generation, std::memory_order_release);
   published_frames_.store(0, std::memory_order_relaxed);  // per-generation proof counter
   output_enabled_.store(true, std::memory_order_release);
@@ -127,7 +130,18 @@ void ArbiterRuntimeBridge::BeginGeneration(uint64_t generation)
 
 void ArbiterRuntimeBridge::EndOutput()
 {
+  // Serialized against an in-flight PublishComposed: on return, no publish of
+  // this generation can still be running, so a caller that confirms source
+  // idle afterwards emits no post-idle candidate. Cancellation (signal) is
+  // terminal and never re-armed by BeginGeneration.
+  std::lock_guard<std::mutex> lock(publish_mutex_);
   output_enabled_.store(false, std::memory_order_release);
+}
+
+CandidateFreshnessGate ArbiterRuntimeBridge::published_gate() const
+{
+  std::lock_guard<std::mutex> lock(publish_mutex_);
+  return published_gate_;
 }
 
 void ArbiterRuntimeBridge::PublishBallFixture()
@@ -224,6 +238,9 @@ void ArbiterRuntimeBridge::ServeConsoleClient(int client_fd)
 
 void ArbiterRuntimeBridge::PublishComposed(const CommandComposition &composition)
 {
+  // Fast-path check outside the lock; the authoritative check runs under the
+  // publish mutex as the last step before the DDS write, so a gate closure or
+  // a cancellation cannot be overtaken by this frame.
   if (!output_enabled_.load(std::memory_order_acquire) || publisher_ == nullptr) return;
   // The frame carries the exact composed command the native loop would publish to HAL.
   // The advisory limit flags are false: this business has no total-torque clip and no
@@ -266,11 +283,29 @@ void ArbiterRuntimeBridge::PublishComposed(const CommandComposition &composition
   if (frame.joints.empty()) return;
   const long long stamp_us = runtime_ != nullptr ? runtime_->CandidateStampUs() : 0;
   if (stamp_us <= 0) return;  // commanding before the first accepted action: nothing fresh to send
+  // Critical section: enable check + cancellation check + stamp + publish +
+  // published-gate record are one linearizable step. Blocking SIGTERM/SIGINT
+  // for its duration keeps the async-signal cancellation flag from splitting
+  // the check from the write: a frame is either fully pre-signal or suppressed.
+  sigset_t block, previous;
+  sigemptyset(&block);
+  sigaddset(&block, SIGTERM);
+  sigaddset(&block, SIGINT);
+  pthread_sigmask(SIG_BLOCK, &block, &previous);
   try {
-    publisher_->publish(generation_.load(std::memory_order_acquire), stamp_us * 1000LL,
-                        std::move(frame));
+    std::lock_guard<std::mutex> lock(publish_mutex_);
+    if (!output_enabled_.load(std::memory_order_acquire) ||
+        cancelled_.load(std::memory_order_acquire)) {
+      pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+      return;
+    }
+    const uint64_t generation = generation_.load(std::memory_order_acquire);
+    publisher_->publish(generation, stamp_us * 1000LL, std::move(frame));
+    published_gate_.RecordPublished(generation, stamp_us);
     published_frames_.fetch_add(1, std::memory_order_relaxed);
+    pthread_sigmask(SIG_SETMASK, &previous, nullptr);
   } catch (const std::exception &error) {
+    pthread_sigmask(SIG_SETMASK, &previous, nullptr);
     // CandidatePublisher throws on generation regression or sequence overflow; both are
     // unrecoverable wiring faults. Stop emitting rather than spamming broken frames.
     if (!limit_fault_logged_.exchange(true)) {
