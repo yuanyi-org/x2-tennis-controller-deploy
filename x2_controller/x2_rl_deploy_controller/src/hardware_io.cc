@@ -54,13 +54,18 @@ using x2::detail::SourceStampStateName;
 
 void HardwareRuntime::CreateSubscriptions(const rclcpp::QoS &qos)
 {
+  // The managed entry selects the feedback namespace from its --sim/--real argument via the
+  // bridge; every native launch keeps the fixed hardware prefix. Only the FEEDBACK prefix
+  // changes — the command publishers are unaffected (a bridged runtime builds none).
+  const std::string hal_prefix =
+      arbiter_bridge_ != nullptr ? arbiter_bridge_->HalTopicPrefix() : "/aima/hal";
   // The fixed group order is exactly the joint receive-topic order of the diagnostics helper
   // (kJointArm, kJointHead, kJointLeg, kJointWaist), so each subscription carries its own
   // diagnostic topic out of the one list both orders come from.  There is no group-name lookup
   // and no unknown-group case; the wiring test pins the two orders together.
   for (size_t g = 0; g < group_order_.size(); ++g) {
     const std::string &group = group_order_[g];
-    const std::string topic = "/aima/hal/joint/" + group + "/state";
+    const std::string topic = hal_prefix + "/joint/" + group + "/state";
     const ReceiveTopic diag_topic = static_cast<ReceiveTopic>(g);
     joint_subs_.push_back(create_subscription<aimdk_msgs::msg::JointStateArray>(
         topic, qos,
@@ -69,7 +74,7 @@ void HardwareRuntime::CreateSubscriptions(const rclcpp::QoS &qos)
         }));
   }
   imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
-      "/aima/hal/imu/torso/state", qos,
+      hal_prefix + "/imu/torso/state", qos,
       [this](const sensor_msgs::msg::Imu::SharedPtr msg) { TorsoImuCallback(msg); });
   // The chest IMU is the physical torso mount (topic name "chest"; the OTHER topic,
   // "torso", is the pelvis). It is subscribed unconditionally so a torso-IMU policy is
@@ -77,7 +82,7 @@ void HardwareRuntime::CreateSubscriptions(const rclcpp::QoS &qos)
   // loaded policy actually resolves to it, so a robot/firmware that never publishes it
   // does not latch while the mode is unused.
   chest_imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
-      "/aima/hal/imu/chest/state", qos,
+      hal_prefix + "/imu/chest/state", qos,
       [this](const sensor_msgs::msg::Imu::SharedPtr msg) { ChestImuCallback(msg); });
   if (control_input_ == "ps5") {
     joy_sub_ = create_subscription<sensor_msgs::msg::Joy>("/joy", qos,

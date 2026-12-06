@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>x2_tennis_controller_deploy · Arbiter 适配说明</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 1.5rem auto; max-width: 60rem;
+         padding: 0 1rem; line-height: 1.45; }
+  h1, h2 { border-bottom: 2px solid #8884; padding-bottom: .3rem; }
+  h2 { margin-top: 2rem; }
+  code { background: #8882; padding: .1rem .3rem; border-radius: .2rem; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; }
+  th, td { border: 1px solid #8886; padding: .35rem .55rem; text-align: left;
+           vertical-align: top; }
+  th { background: #8883; }
+  .note { border-left: .3rem solid #8888; padding: .3rem .8rem; margin: 1rem 0;
+          background: #8881; }
+  ul { padding-left: 1.2rem; } li { margin: .25rem 0; }
+</style>
+</head>
+<body>
+<h1><code>x2_tennis_controller_deploy</code> Arbiter 适配说明</h1>
+
+<p>本文件是该外部项目（<code>yuanyi-org/x2-tennis-controller-deploy</code>，冻结
+<code>main</code> <code>b976b02b1288e56abf8b59fc8247176724a4a819</code>，committer
+2026-12-05T14:13:46+08:00 / 06:13:46 UTC）的内部 Arbiter 适配唯一说明源，由
+<code>build_arbiter_service.sh</code> 原样复制为包根 <code>README.html</code>。样式内联、
+无外部引用，解包后可直接打开。适配分支
+<code>arbiter-adapter-20261205-061346-b976b02b1288</code>；原生入口、策略、HAL 路径与原生
+构建脚本保持冻结提交语义不变。</p>
+
+<h2>身份与目标</h2>
+<ul>
+<li>Service ID：<code>x2_tennis_controller_deploy</code>（任务指定）。显示名
+<code>x2-tennis-controller-deploy</code>（原 README 的 H1 标题；README 未给出独立产品名）。</li>
+<li>候选话题：<code>/x2_tennis_controller_deploy/control_cmd</code>（SensorData QoS，
+完整 31 关节帧）。</li>
+<li>入口：<code>bin/run-arbiter-service.sh</code>，参数依次为
+<code>--sim|--real</code>、session、候选话题（Arbiter 清单占位符传入）。</li>
+<li>直接接管入口：<code>Stand</code>（唯一经过验证的入口）——站立业务 lane
+（a+3，<code>x2_velocity_standing_carry_vel.onnx</code>，31 维动作）经由已完成的
+JOINT_DEFAULT 保持态接管。</li>
+<li>接管前置（Arbiter 本地）：<code>handover: {mode: Tracking, motion:
+relaxed_stand.npz, minimum_dof: 31, head_control: on}</code>——站立 lane 对全部
+31 关节（含头部）出命令。</li>
+<li>构建命令（开发机，不在机器人上编译）：
+<pre><code>./build_arbiter_service.sh --target sim     --output dist/arbiter/sim/&lt;arch&gt;/x2_tennis_controller_deploy-arbiter-sim-&lt;arch&gt;.tar.gz
+./build_arbiter_service.sh --target aarch64 --output dist/arbiter/aarch64/x2_tennis_controller_deploy-arbiter-aarch64.tar.gz</code></pre>
+两个包同一 ID，不能同时在线安装；换目标先停进程、删旧包。</li>
+</ul>
+
+<h2>模型资产（固定来源）</h2>
+<table>
+<tr><th>资产</th><th>固定来源</th><th>包内路径</th></tr>
+<tr><td><code>x2_velocity_tennis.onnx</code>（112 维 tennis 导出，29 动作）</td>
+<td>冻结 main 仓内 <code>config/rl_model/</code>（Git blob；文档化哈希与文件逐一核对过）</td>
+<td><code>app/config/rl_model/</code></td></tr>
+<tr><td><code>x2_velocity_standing_carry_vel.onnx</code>（102 维站立 lane，31 动作）</td>
+<td>同上</td><td><code>app/config/rl_model/</code></td></tr>
+<tr><td><code>x2_qianghuo_dr.onnx</code>（配置声明的 tracking lane）</td>
+<td>同上</td><td><code>app/config/rl_model/</code></td></tr>
+<tr><td>ONNX Runtime x86_64 1.23.2</td>
+<td>官方发布 tgz，URL 与成员 sha256 固定于 <code>packaging/ort-pins.txt</code>（下载可用时校验整档 sha；否则强制成员级字节校验，绝不使用未校验库）</td>
+<td><code>app/lib/</code></td></tr>
+<tr><td>ONNX Runtime aarch64 1.23.2</td>
+<td>沿用仓内 <code>cross-aarch64/versions.env</code> 冻结的同一 pin（构建时交叉核对，漂移即失败）</td><td><code>app/lib/</code></td></tr>
+</table>
+<p>不需要本仓库之外的 GitHub Release 资产：冻结 main 已携带随包配置所需的全部模型；
+x2/ar/x2_velocity_recovery-n25 等其余模型属于未随包的 launch 配置（如
+<code>x2_standing.yaml</code>），不进入本适配包。</p>
+
+<h2>受管入口改变了什么——以及没改变什么</h2>
+<ul>
+<li>同一业务核心：一个 <code>HardwareRuntime</code>（配置装载与校验、策略管理器、
+50 Hz 推理 / 500 Hz 命令合成、安全看门狗、证据日志、按键语义）。</li>
+<li>仅通过默认关闭的 <code>RuntimeBridge</code>
+（<code>include/x2_rl_deploy_controller/arbiter_bridge.h</code>）改变两个边缘：反馈命名空间
+<code>/x2_sim/hal</code> 与 <code>/aima/hal</code> 由 <code>--sim|--real</code> 决定；
+不构造任何 HAL 命令发布者，合成后的最终关节命令改交 Arbiter 候选
+<code>ControlCommand</code>。stdin 键盘线程不启动——stdin 专属 Arbiter 协议；
+受管控制台 socket 走同一条 <code>HandleKey</code>/twist 字节路径。</li>
+<li>受管入口从不做：HAL 命令发布、<code>Develop_MC</code>/<code>Ready</code> 迁移
+（原生 main 的只读 <code>GetSystemState</code> 证据查询在受管入口不调用）、sim 挂钩文件写入。</li>
+<li>准备序列就是操作员本人的序列：prepare 先等真实反馈到位（无反馈环境只等待、不报错，
+Arbiter 可取消），然后 <code>RequestJointDefault()</code>（JD 轨迹从<strong>实测</strong>姿态出发，
+不虚构身体对齐）→ 完成后 <code>RequestStandingPolicy()</code> → 首份本代新鲜候选发布后才
+<code>ready-to-takeover</code>。回交时站立 lane 已是安全交回态：关门、等关门后<strong>新生成</strong>
+的动作与业务自身的近静止门限，持续供帧后 <code>ready-to-release</code>。</li>
+<li>重复接管（同入口）走 <code>kVerify</code>：业务已处于站立 RL_ACTIVE 时只验证新鲜度，
+代次递增；若上次业务停在 tennis，先按业务自身的切换规则回到站立。</li>
+<li>对复制例程的一处声明过的偏差：本适配复制的 stdio lifecycle 额外接受
+<code>Preparing</code> 阶段的 <code>shutdown</code>（作为准备取消：清理后回
+<code>ready-to-exit</code>、退出码 0）——Arbiter 的取消语义与干净环境探针
+（prepare → working → shutdown）要求如此；线格式与阶段顺序不变。</li>
+</ul>
+
+<h2>候选帧合同</h2>
+<ul>
+<li>覆盖：恰好 31 关节（按名对应；保持 AimDK 分组派发顺序），
+<code>torque_limits</code>/<code>position_limits</code> 逐关节完整（取自仓内
+<code>robot_model.h</code> 的关节位置范围与额定执行器力矩）。</li>
+<li>时间戳：<code>generated_steady_ns</code> = 策略管理器<strong>接受</strong>当前命令的
+单调时刻（只在 50 Hz 真接受时写入）；500 Hz 重发保留该动作自己的时间戳、只递增
+<code>sequence</code>。阻尼态帧不是策略动作，按每周期重算的合成时刻打戳。</li>
+<li>限幅标志为 false：本业务自身没有总力矩裁剪，也不对目标做关节限位裁剪
+（其力矩上限在 seam 上游改写位置目标，见 <code>ApplyTorqueLimit</code>）。</li>
+</ul>
+
+<h2>依赖（启动 / 就绪 / 清理归属）</h2>
+<table>
+<tr><th>依赖</th><th>sim</th><th>机器人 (aarch64)</th><th>归属</th></tr>
+<tr><td>HAL 反馈 + IMU</td><td><code>/x2_sim/hal/…</code>（Arbiter 的 MuJoCo 仿真器）</td>
+<td><code>/aima/hal/…</code>（机器人 HAL）</td><td>平台；本服务只订阅</td></tr>
+<tr><td>tennis lane 的球估计</td><td>服务进程内的 sim 专用 fixture 发布器
+（配置声明的 stereo 话题上 ~15 Hz <code>PointStamped</code>，相机光学系、米）——
+顶替原仿真仓 tennis-shadow 源；进程退出即消失，<code>--real</code> 下绝不存在</td>
+<td>同一话题上的 ESS 立体估计器（按原拓扑在 PC2 旁运行）；本服务只连接并以
+“首个样本到达”为就绪门</td><td>sim：服务自管 / 机器人：外部</td></tr>
+<tr><td>键盘控制台</td><td colspan="2">受管 Unix socket <code>app/console.sock</code>
+（环境变量 <code>X2_TENNIS_CONSOLE_SOCKET</code> 可覆盖；cwd 为 <code>app/</code>）。
+键位与原生 stdin 键盘一致（<code>s</code> 状态、<code>h</code> 帮助、<code>2</code> JD、
+<code>a+3</code> 站立、<code>a+t</code> tennis、<code>0/1</code> 操作员停止）。
+socket 断开只视为操作员离开，不触发 <code>terminal_lost</code> 锁死——停止权限归
+Arbiter。</td><td>服务自管</td></tr>
+<tr><td>ONNX Runtime + ROS 消息库</td><td colspan="2">随包 <code>app/lib</code> +
+<code>app/ros</code>（merge-install：aimdk_msgs + x2_module_interfaces + 控制器包安装树，
+链接全部物化）</td><td>包</td></tr>
+<tr><td>ROS 2 Humble 运行时</td><td colspan="2">系统前缀 <code>/opt/ros/humble</code>
+（唯一系统前置；preflight 检查存在性，不可自动安装，缺失即明确失败）</td>
+<td>目标系统</td></tr>
+</table>
+<p>不产生任何辅助进程：原生节点本身不 spawn 子进程（业务源中无
+system/popen/fork/exec/posix_spawn/socket 调用，全部工作在三个内部线程 + rclcpp/DDS），
+受管入口只增加进程内资源（console 线程、sim 球 fixture 定时器、socket 文件），
+在 shutdown / EOF / SIGTERM / 失败路径全部回收。独立工具
+<code>x2_record_run</code> 录制器保持原生工具身份，两种入口都不启动它。</p>
+
+<h2>接管后的业务使用</h2>
+<ul>
+<li>控制台键位即原生键盘图（见上表）。<code>a+t</code> 等<strong>首个球估计</strong>到达
+（sim：进程内 fixture；机器人：ESS 发布后），业务即从站立切到 tennis lane。</li>
+<li>速度方向键：随包配置是原生硬件配置，未配置 <code>command.twist</code>——方向键与
+机器人上一样无效；仓库自带的 sim 演练配置（<code>x2_tennis.yaml</code>）是启用方向键的
+原生变体，需要时按原仓方式换配置文件。</li>
+<li><code>0/1</code> 操作员停止会锁死业务（原生语义）：服务用协议
+<code>error code=runtime-latched …</code> 上报一次，由 Arbiter 退本地 Damping。</li>
+</ul>
+
+<h2>两种入口互斥</h2>
+<p>受管入口与任何原生入口（机器人 <code>bin/launch.sh --hardware</code>、原仿真演练启动）
+不得同时控制同一台机器人：两者驱动同一业务核心。受管入口自身不发布 HAL 命令，因此
+互斥是操作员策略问题，与两个原生入口之间的关系一致。</p>
+
+<h2>各目标系统包（preflight）</h2>
+<ul>
+<li>sim（x86_64）：仅要求 <code>/opt/ros/humble/setup.bash</code> 存在；无 apt 安装动作。
+先核对目标与 CPU 架构，再做上述存在性检查；幂等、无副作用。</li>
+<li>aarch64：同上；其余运行库全部随包。无首启设备侧生成（ONNX 直接 CPU 推理，
+无 TensorRT engine 生成步骤）。</li>
+</ul>
+
+<h2>构建环境说明</h2>
+<ul>
+<li>sim：优先在 <code>x2-arbiter-sim:local</code> 容器内构建（离线）；否则
+<code>ros:humble-ros-base</code> + apt 构建工具（需网络）；容器不可用时回退直接
+colcon（要求已 source 的 ROS 环境——测试容器即此形态）。</li>
+<li>aarch64：<code>x2-cross-aarch64:latest</code> 或 QEMU 下 <code>ros:humble-ros-base</code>
+（离线）或临时构建 cross 镜像（需网络与 pinned archive）。两阶段 merge-install：
+消息层（aimdk_msgs + x2_module_interfaces）先行，控制器包随后——控制器
+package.xml 故意不依赖 x2_module_interfaces 以保原生独立构建不变，因此
+<code>x2_tennis_arbiter_service</code> 目标仅在消息层就位的 workspace 里生成。
+详见 <code>packaging/AARCH64-NOTES.md</code>。</li>
+<li>机器人侧 1.23.0 ORT 缓存（<code>cross-aarch64/.cache</code>）<strong>不是</strong>本
+适配包的输入：包自带 1.23.2 私有库，自洽加载。</li>
+</ul>
+
+<h2>验证结果</h2>
+<ul>
+<li>原生回归（适配分支）：仓内 ROS-free ctest（command_path / runner 仲裁流 /
+evidence / wiring 等）通过；<code>runtime_wiring_tests</code> 恰有一个断言失败——
+已在冻结 main 的原始工作树上复现同一失败（stale 测试 pin vs 代码有意的
+standing-owner 字面量），非适配回归；<code>xmllint</code> 需网络取 XSD，离线容器内失败，
+与 main 相同。<code>--check-config</code> 输出 PASS / allowed / eligible；
+<code>--observe-only</code> 6 s 实测零命令发布者、无反馈不锁死、SIGINT 干净退出。</li>
+<li>独立协议探针（无 Arbiter，注入 500 Hz 假反馈 + 球估计）：prepare→working→
+ready-to-takeover(generation=1, entry_policy=Stand 回显)→activate→business-enabled；
+候选流 31 关节、session/generation/sequence 正确、限位数组合法；门禁关闭期
+console 按键不改业务状态；release→deactivate 后候选停止；shutdown→ready-to-exit、
+退出码 0、console.sock 清除。无反馈环境（干净环境探针语义）：只回 working 并等待，
+shutdown 取消后干净退出。</li>
+<li>完整 sim2sim 与包构建：<code>./test_arbiter_service.sh --target sim --report FILE</code>
+在无网络容器（源仓只读挂载、Arbiter 检出只读挂载、可写报告目录）中串行执行
+八个检查（native_regression、stdio_candidate、handover、business、return、preempt、
+single_hal、dependency_cleanup），每个检查在报告目录留下独立非空证据文件；报告 JSON
+为该运行的权威记录。该八项检查已在同一容器形态下完整通过一次：真实包上传
+（POST /service-packages）→ 预检 → handover（entry_policy=Stand）→ 全权重
+候选↔HAL 逐字段一致 → 控制台 a+t 切入 tennis 业务 → 正常回交（idle+local，锁定
+Tracking 目标）→ 二次接管代次递增 → 操作员 Damping 抢占 → shutdown+删除后
+pid 消失、console.sock 移除、球估计话题发布者清零、包删除 200、服务列表为空。</li>
+</ul>
+
+<h2>未验证范围</h2>
+<ul>
+<li>未上实体机器人：aarch64 包为交叉构建 + 结构/架构校验；机器人侧首次运行
+（ESS 球话题在场、与机器人系统 ROS 域联通、真机闭环与 500 Hz 最坏时延）未验证。</li>
+<li>原仿真演练链（x2_docker 挂具、harness 释放钩子）不在本适配范围；受管 sim 不写
+<code>/tmp/x2_hook_ctrl</code>。</li>
+<li>原生交付缺口（单独报告，不由适配包弥补）：原生仓无根级 <code>build_deploy.sh</code>
+（原生构建入口为 <code>scripts/build_local.sh</code> / <code>build_controller.sh</code> /
+<code>cross-aarch64/*</code>）；原生 sim 入口依赖外部 x2_docker 仓；
+<code>x2_sim_harness.yaml</code> 引用仓外绝对路径 <code>/work/x2_references</code>；
+机器人匹配的 ORT 1.23.0 共享库需从机器人取入 git-ignored 缓存（仅原生硬件发布需要）。</li>
+</ul>
+</body>
+</html>

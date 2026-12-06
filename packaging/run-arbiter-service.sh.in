@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# run-arbiter-service.sh — Arbiter-managed entry wrapper for
+# x2_tennis_controller_deploy. Generated from packaging/run-arbiter-service.sh.in
+# by build_arbiter_service.sh; do not edit inside a built package.
+#
+# Contract (docs/agent-service-integration/protocol.html):
+#   argv: --sim|--real <session> <control_topic>  (positional, from the Arbiter)
+#   stdout: reserved for <ctrl-notice> protocol lines of the real program only;
+#           this wrapper itself must never write to stdout.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Drop every private search path inherited from the Arbiter's own environment so
+# nothing resolves against the Arbiter's install tree or a developer machine.
+unset LD_LIBRARY_PATH AMENT_PREFIX_PATH PYTHONPATH CMAKE_PREFIX_PATH COLCON_PREFIX_PATH ROS_PACKAGE_PATH
+
+export AMENT_PREFIX_PATH="/opt/ros/humble:$root/app/ros"
+export LD_LIBRARY_PATH="/opt/ros/humble/lib:$root/app/ros/lib:$root/app/lib"
+export RCUTILS_LOGGING_USE_STDOUT=0
+
+cd "$root/app"
+exec "$root/app/bin/x2_tennis_arbiter_service" "$@"

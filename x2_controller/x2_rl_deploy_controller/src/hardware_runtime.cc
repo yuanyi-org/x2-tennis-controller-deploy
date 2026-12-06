@@ -64,8 +64,10 @@ long long HardwareRuntime::UsOfStamp(int32_t sec, uint32_t nsec)
 
 HardwareRuntime::HardwareRuntime(const std::string &node_name, const std::string &config_path, bool observe_only,
                                  const std::string &control_input, const std::string &tracking_policy,
-                                 const std::string &policy_dir, PreparedLaunch *prepared)
-    : Node(node_name), observe_only_(observe_only), control_input_(control_input)
+                                 const std::string &policy_dir, PreparedLaunch *prepared,
+                                 x2::arbiter::RuntimeBridge *arbiter_bridge)
+    : Node(node_name), observe_only_(observe_only), control_input_(control_input),
+      arbiter_bridge_(arbiter_bridge)
 {
   start_mono_us_ = NowUs();
   mode_ = observe_only_ ? Mode::OBSERVE_ONLY : Mode::DAMPING;
@@ -488,7 +490,18 @@ void HardwareRuntime::ConstructRuntime()
   latest_sensor_qos.keep_last(1);
   CreateSubscriptions(latest_sensor_qos);
   evidence_.SetManifestField("sensor_subscription_depth", "1");
-  if (!observe_only_) {
+  if (arbiter_bridge_ != nullptr) {
+    // Managed entry: the arbiter is the only HAL command publisher, so this process
+    // constructs zero of them and hands the composed command to the bridge instead.
+    // The startup assertion mirrors observe-only's: the count is stated, not assumed.
+    evidence_.SetManifestField("hal_command_publishers", "0");
+    evidence_.SetManifestField("arbiter_bridge", "candidate-only");
+    RCLCPP_INFO(this->get_logger(),
+                "[arbiter] candidate-only entry: zero HAL command publishers constructed; "
+                "feedback namespace %s",
+                arbiter_bridge_->HalTopicPrefix().c_str());
+    evidence_.Event("arbiter_assert", "no HAL command publishers constructed");
+  } else if (!observe_only_) {
     CreatePublishers(sensor_qos);
   } else {
     // Startup assertion (design section 8.5): observe-only constructs no publishers.
@@ -530,7 +543,12 @@ void HardwareRuntime::ConstructRuntime()
   try {
     control_thread_   = std::thread(&HardwareRuntime::ControlLoop, this);
     inference_thread_ = std::thread(&HardwareRuntime::InferenceLoop, this);
-    keyboard_thread_  = std::thread(&HardwareRuntime::KeyboardLoop, this);
+    // The managed entry keeps stdin for the Arbiter protocol, so the native keyboard
+    // thread is not started; its console socket path is owned by the bridge outside the
+    // constructor (the node is not fully constructed here).
+    if (arbiter_bridge_ == nullptr) {
+      keyboard_thread_ = std::thread(&HardwareRuntime::KeyboardLoop, this);
+    }
   } catch (...) {
     StopThreads();
     throw;
@@ -923,6 +941,24 @@ void HardwareRuntime::PublishGroupCommands(const std::map<std::string, double> &
   std::string canonical_trace_error;
   if (!canonical_command_trace_.Record(composition, &canonical_trace_error)) {
     RCLCPP_ERROR(this->get_logger(), "canonical command trace write failed: %s", canonical_trace_error.c_str());
+  }
+
+  if (arbiter_bridge_ != nullptr) {
+    // Managed entry: the exact composed command the native loop would publish to HAL
+    // becomes the Arbiter candidate frame. No HAL publisher exists in this mode. The
+    // last-published bookkeeping still runs so the next composition's omitted-joint
+    // fallback and the blend anchors see the same values the native path would.
+    arbiter_bridge_->PublishComposed(composition);
+    for (const ComposedGroupCommand &composed_group : composition.groups) {
+      for (const ComposedJointCommand &composed : composed_group.joints) {
+        last_published_position_[composed.name]  = composed.position;
+        last_published_stiffness_[composed.name] = composed.stiffness;
+        last_published_damping_[composed.name]   = composed.damping;
+      }
+    }
+    last_target_position_ = position;
+    have_published_ = true;
+    return;
   }
 
   for (const ComposedGroupCommand &composed_group : composition.groups) {

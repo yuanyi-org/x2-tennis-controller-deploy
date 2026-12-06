@@ -46,6 +46,7 @@
 #include "x2_rl_deploy_controller/sim_harness_release_listener.h"
 #include "x2_rl_deploy_controller/source_runners.h"
 
+#include "x2_rl_deploy_controller/arbiter_bridge.h"
 #include "x2_rl_deploy_controller/robot_model.h"
 
 class JointPoseRunner;
@@ -110,9 +111,15 @@ class HardwareRuntime : public rclcpp::Node
   ///        command-readiness result instead of re-resolving and reopening the models. This
   ///        is the single check/run preparation path: --check-config and --hardware run the
   ///        identical validation and the node never reopens a possibly-different asset.
+  /// @param arbiter_bridge optional Arbiter integration seam (default nullptr = every native
+  ///        launch). When set: feedback subscriptions use the bridge's HAL namespace, ZERO HAL
+  ///        command publishers are constructed, the composed command goes to the bridge as an
+  ///        Arbiter candidate frame, and the stdin keyboard thread is NOT started (the managed
+  ///        entry owns the console socket path). Native behaviour is unchanged without it.
   HardwareRuntime(const std::string &node_name, const std::string &config_path, bool observe_only,
                   const std::string &control_input, const std::string &tracking_policy = "",
-                  const std::string &policy_dir = "", PreparedLaunch *prepared = nullptr);
+                  const std::string &policy_dir = "", PreparedLaunch *prepared = nullptr,
+                  x2::arbiter::RuntimeBridge *arbiter_bridge = nullptr);
   ~HardwareRuntime() override;
 
   // Called from normal program flow: stop/join runtime threads, then flush evidence.
@@ -190,6 +197,54 @@ class HardwareRuntime : public rclcpp::Node
   /// a non-Develop_MC state additionally logs an ERROR + a system_state_warning event.
   /// Returns the state name, or "" when the service is unreachable within the timeout.
   std::string QueryAndRecordSystemState();
+
+  // --- Arbiter candidate-only entry accessors (inert in every native launch) ---------
+  // Read-only observations of the private runtime state, plus the managed console byte
+  // path. They exist so the separate managed entry (src/arbiter/) can drive the SAME
+  // business state machine the native keyboard drives, without widening native access.
+  // Defined in src/arbiter/arbiter_runtime_seams.cc; no native file calls them.
+
+  /// Current mode (atomic read of mode_).
+  Mode CurrentMode() const { return mode_.load(std::memory_order_acquire); }
+  /// Current active policy (atomic read of active_policy_).
+  ActivePolicy CurrentActivePolicy() const { return active_policy_.load(std::memory_order_acquire); }
+  /// True once the JOINT_DEFAULT hold's trajectory has completed (and it has run at least once).
+  bool JointDefaultComplete() const;
+  /// The policy manager's current owner id ("" before any engagement). Lock-free snapshot.
+  std::string PolicyOwner() const;
+  /// True once the safety supervisor latched (irreversible for this process).
+  bool SafetyLatched() const { return safety_.latched(); }
+  /// The latch reason with every byte outside [A-Za-z0-9_.-] replaced by '_' (protocol-safe word).
+  std::string SafetyLatchWord() const;
+  /// Monotonic microseconds of the last ACCEPTED manager command (a genuinely new action,
+  /// never a republish), or 0 before the first acceptance. This is the instant the native
+  /// 500 Hz loop would start republishing a new target, so it is also the candidate frame's
+  /// original action generation time. (Non-const: it briefly locks the inference mutex.)
+  long long LatestAcceptedActionUs();
+  /// The stamp a candidate frame must carry right now: the last accepted action time in
+  /// every commanding mode (a republish keeps the action's own time), the compose time in
+  /// the damping modes (each damping dispatch is recomputed from measured state).
+  long long CandidateStampUs();
+  /// True when every armed sensor group is fresh: the managed entry refuses to engage the
+  /// business (which commands the robot through the arbiter) before real feedback exists.
+  bool ArbiterSensorsFresh() const;
+  /// Public wrapper of the near-stillness switch gate (gyro norm + max leg-joint
+  /// velocity) for the managed entry's release readiness.
+  bool SwitchGateOk(double *ang_vel_norm, double *max_leg_joint_vel) const
+  {
+    return SwitchVelocityGateOk(ang_vel_norm, max_leg_joint_vel);
+  }
+  /// Managed-entry forwards of the operator requests the native keyboard thread issues
+  /// (the JOINT_DEFAULT hold '2' and the standing lane 'a'+'3'). The managed preparation
+  /// and release paths walk the same business sequence an operator would.
+  void ArbiterRequestJointDefault() { RequestJointDefault(); }
+  void ArbiterRequestStandingPolicy() { RequestStandingPolicy(); }
+  /// One byte from the managed console socket: the same interception the native
+  /// KeyboardLoop applies (twist escape sequences first, then the key handler).
+  void ManagedConsoleByte(char ch);
+  /// Drop an unexecuted arm-modifier ('a') pending from the console: called by the managed
+  /// entry while it holds the same gate mutex the console byte path is checked under.
+  void ResetConsolePending();
 
  private:
   // --- data --------------------------------------------------------------------------
@@ -762,6 +817,11 @@ class HardwareRuntime : public rclcpp::Node
 
   // Publishers exist only in command mode (never in observe-only).
   std::map<std::string, rclcpp::Publisher<aimdk_msgs::msg::JointCommandArray>::SharedPtr> group_pubs_;
+
+  // Arbiter candidate-only seam (null in every native launch; set only by the managed
+  // entry's constructor argument before ConstructRuntime runs). Not owned: the managed
+  // entry keeps the bridge alive for the node's whole lifetime.
+  x2::arbiter::RuntimeBridge *arbiter_bridge_{nullptr};
 
   // Bookkeeping for evidence/manifest.
   long long start_mono_us_{0};
